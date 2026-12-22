@@ -1,6 +1,11 @@
 """代理自动检测工具"""
 import os
-import winreg
+
+try:
+    import winreg  # Windows only
+except ImportError:  # Linux / macOS
+    winreg = None
+
 from typing import Optional
 
 
@@ -13,7 +18,9 @@ def get_system_proxy() -> Optional[str]:
             env_proxy = f"http://{env_proxy}"
         return env_proxy
 
-    # 2. 检查 Windows 注册表 Internet Settings
+    # 2. 检查 Windows 注册表 Internet Settings（非 Windows 直接跳过）
+    if winreg is None:
+        return None
     try:
         reg = winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
