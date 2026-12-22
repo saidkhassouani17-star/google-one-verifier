@@ -5,11 +5,12 @@ import time
 import logging
 from typing import Dict, Optional
 from urllib.parse import urlparse
-from DrissionPage import ChromiumPage, ChromiumOptions
+from DrissionPage import ChromiumPage
 
 from one.name_generator import NameGenerator, generate_birth_date
 from one.img_generator import generate_image, generate_psu_email
 from utils.proxy import get_system_proxy
+from one.browser_env import build_options, print_env, select_country
 
 logger = logging.getLogger(__name__)
 
@@ -59,21 +60,11 @@ def run_browser_automation(verification_url: str, school_id: str = "2565") -> Di
     print(f"   官方证明: {card_png_path}")
     print("=" * 60 + "\n")
 
-    # 2. 自动获取本机真实可用代理（如 Clash 127.0.0.1:7897）
-    co = ChromiumOptions()
-    co.set_browser_path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
-    co.set_local_port(9333)
-    user_data_dir = os.path.abspath("dp_user_data")
-    co.set_user_data_path(user_data_dir)
-
+    # 2. 跨平台浏览器启动（自动找 Chrome、自动端口、独立配置目录、服务器自动无头）
     proxy_url = get_system_proxy()
-    if proxy_url:
-        print(f"🌐 2. 自动挂载本机代理: {proxy_url}")
-        co.set_proxy(proxy_url)
-    else:
-        print("🌐 2. 未检测到本地代理，使用网络直连模式")
-        
-    co.headless(False)
+    co, env_info = build_options(proxy_url=proxy_url)
+    print("🌐 2. 启动浏览器:")
+    print_env(env_info)
 
     page = ChromiumPage(co)
     try:
@@ -86,19 +77,10 @@ def run_browser_automation(verification_url: str, school_id: str = "2565") -> Di
         if "无法继续" in body_text or "次数已超限" in body_text:
             return {"success": False, "message": "该验证链接已失效或超过最大尝试次数，请换一个 Google 账号重新生成。"}
 
-        # 填写国家：精确匹配 "美国"
+        # 填写国家：精确匹配 "美国 / United States"
         print("🗺️ 4. 选择国家: 美国...")
-        c = page.ele('#sid-country')
-        if c:
-            c.click()
-            c.input('美国', clear=True)
-            time.sleep(1)
-            items = page.eles('css:#sid-country-menu .sid-input-select-list__item')
-            for item in items:
-                if item.text.strip() == "美国" or item.text.strip() == "United States":
-                    item.click()
-                    print("   ✅ 已精准选中国家: 美国")
-                    break
+        if not select_country(page):
+            print("   ⚠️ 未能自动选中国家，请检查页面结构")
         time.sleep(1)
 
         # 填写学校：Pennsylvania State University

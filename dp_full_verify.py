@@ -3,11 +3,12 @@ import sys
 import time
 import logging
 from urllib.parse import urlparse
-from DrissionPage import ChromiumPage, ChromiumOptions
+from DrissionPage import ChromiumPage
 
 from one.name_generator import NameGenerator, generate_birth_date
 from one.img_generator import generate_image, generate_psu_email
 from utils.proxy import get_system_proxy
+from one.browser_env import build_options, print_env, select_country
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
@@ -47,20 +48,9 @@ def verify(url: str, school_id: str = "2565"):
     logger.info(f"✅ 本次动态生成学生: {first_name} {last_name}, 生日: {b_year}-{b_month}-{b_day}, 邮箱: {email}")
     logger.info(f"✅ 官方在读证明生成路径: {card_png_path}")
 
-    co = ChromiumOptions()
-    co.set_browser_path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
-    co.set_local_port(9333)
-    user_data_dir = os.path.abspath("dp_user_data")
-    co.set_user_data_path(user_data_dir)
-
     proxy_url = get_system_proxy()
-    if proxy_url:
-        logger.info(f"🌐 自动挂载本机可用代理: {proxy_url}")
-        co.set_proxy(proxy_url)
-    else:
-        logger.info("🌐 未检测到本地代理，使用直连模式")
-
-    co.headless(False)
+    co, env_info = build_options(proxy_url=proxy_url)
+    print_env(env_info)
 
     page = ChromiumPage(co)
     try:
@@ -74,17 +64,8 @@ def verify(url: str, school_id: str = "2565"):
 
         # 选择国家：美国
         logger.info("🗺️ 选择国家: 美国...")
-        c = page.ele('#sid-country')
-        if c:
-            c.click()
-            c.input('美国', clear=True)
-            time.sleep(1)
-            items = page.eles('css:#sid-country-menu .sid-input-select-list__item')
-            for item in items:
-                if item.text.strip() == "美国" or item.text.strip() == "United States":
-                    item.click()
-                    logger.info("   ✅ 已选择国家: 美国")
-                    break
+        if not select_country(page, log=logger.info):
+            logger.warning("   ⚠️ 未能自动选中国家，请检查页面结构")
         time.sleep(1)
 
         # 选择高校
