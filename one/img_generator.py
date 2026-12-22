@@ -352,27 +352,93 @@ def generate_image(first_name, last_name, school_id='2565'):
     Returns:
         bytes: PNG 图片数据
     """
+    html_content = generate_html(first_name, last_name, school_id)
+
+    # 方案 1：Playwright（优先用自带 chromium，没装就用系统 Chrome）
+    last_error = None
     try:
         from playwright.sync_api import sync_playwright
 
-        # 生成 HTML
-        html_content = generate_html(first_name, last_name, school_id)
-
-        # 使用 Playwright 截图（替代 Selenium）
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={'width': 1200, 'height': 900})
-            page.set_content(html_content, wait_until='load')
-            page.wait_for_timeout(500)  # 等待样式加载
-            screenshot_bytes = page.screenshot(type='png', full_page=True)
-            browser.close()
-
+            browser = _launch_playwright_chromium(p)
+            try:
+                page = browser.new_page(viewport={'width': 1200, 'height': 900})
+                page.set_content(html_content, wait_until='load')
+                page.wait_for_timeout(500)  # 等待样式加载
+                screenshot_bytes = page.screenshot(type='png', full_page=True)
+            finally:
+                browser.close()
         return screenshot_bytes
-
-    except ImportError:
-        raise Exception("需要安装 playwright: pip install playwright && playwright install chromium")
+    except ImportError as e:
+        last_error = e  # 没装 playwright → 走 DrissionPage 兜底
     except Exception as e:
-        raise Exception(f"生成图片失败: {str(e)}")
+        last_error = e
+
+    # 方案 2：用 DrissionPage 已经装好的 Chrome 渲染 HTML 截图（无需再下载浏览器）
+    try:
+        return _render_with_drission(html_content)
+    except Exception as e:
+        raise Exception(
+            f"生成图片失败（Playwright: {last_error} / DrissionPage: {e}）。"
+            "可执行: pip install playwright && python -m playwright install chromium"
+        )
+
+
+def _launch_playwright_chromium(p):
+    """启动 Playwright 的 Chromium：先试自带的，失败退回系统 Chrome"""
+    args = ["--no-sandbox", "--disable-dev-shm-usage", "--hide-scrollbars"]
+    try:
+        return p.chromium.launch(headless=True, args=args)
+    except Exception:
+        pass
+
+    try:
+        from one.chrome_path import find_chrome
+    except Exception:
+        find_chrome = lambda: None  # noqa: E731
+
+    chrome = find_chrome()
+    if chrome:
+        return p.chromium.launch(headless=True, args=args, executable_path=chrome)
+    raise Exception("未找到 Chrome，可执行: python -m playwright install chromium")
+
+
+def _render_with_drission(html_content: str) -> bytes:
+    """用 DrissionPage 打开本地 HTML 并整页截图"""
+    import os
+    import tempfile
+    from DrissionPage import ChromiumPage
+    from one.browser_env import build_options
+
+    html_path = os.path.join(tempfile.gettempdir(), "lionpath_card_preview.html")
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(html_content)
+
+    co, _ = build_options(headless=True)
+    page = ChromiumPage(co)
+    try:
+        page.get("file://" + html_path.replace("\\", "/"))
+        page.wait_for_load()
+        try:
+            page.set.window.size(1200, 2000)
+        except Exception:
+            pass
+        page.wait_for(0.6)
+        try:
+            png = page.get_screenshot(as_bytes="png", full_page=True)
+        except TypeError:
+            png = page.get_screenshot(as_bytes="png")
+        if not png:
+            raise Exception("截图返回为空")
+        if isinstance(png, str):
+            import base64
+            png = base64.b64decode(png)
+        return png
+    finally:
+        try:
+            page.quit()
+        except Exception:
+            pass
 
 
 if __name__ == '__main__':
